@@ -20,8 +20,10 @@ struct Index {
   @State private tipText: string = '点击下方「打开 PDF」选择本地文件';
 
   private readonly api: MuPdfApi = new MuPdfApi();
-  // 显示基准缩放：72dpi 的页面在手机上偏小，乘一个系数提升清晰度与可读性
-  private readonly baseScale: number = 2.0;
+  // 缩放步长：每次点击 +/- 变化 5%
+  private readonly zoomStep: number = 0.05;
+  private readonly zoomMin: number = 0.5;
+  private readonly zoomMax: number = 2.0;
 
   aboutToDisappear(): void {
     this.api.close();
@@ -101,8 +103,11 @@ struct Index {
     }
     this.isLoading = true;
     try {
-      const effectiveZoom = this.baseScale * this.zoom;
-      const newPixelMap = await this.api.renderPage(this.pageIndex, effectiveZoom);
+      // UI 百分比直接对应渲染倍率：100% = 1.0（72dpi 基准），不再乘额外系数
+      const zoom = this.zoom;
+      hilog.info(DOMAIN, TAG, 'renderPage: page=%{public}d zoomPct=%{public}d',
+        this.pageIndex, Math.round(zoom * 100));
+      const newPixelMap = await this.api.renderPage(this.pageIndex, zoom);
       if (this.pixelMap) {
         this.pixelMap.release();
       }
@@ -110,8 +115,11 @@ struct Index {
       this.tipText = '';
     } catch (err) {
       const e = err as BusinessError;
-      hilog.error(DOMAIN, TAG, 'renderPage failed: %{public}s', JSON.stringify(e));
-      this.tipText = `渲染失败：${(e as Error).message ?? '未知错误'}`;
+      const msg = e && e.message ? e.message : String(err);
+      const code = e && e.code ? e.code : -1;
+      hilog.error(DOMAIN, TAG, 'renderPage failed code=%{public}d msg=%{public}s',
+        code, msg);
+      this.tipText = `渲染失败：${msg}`;
     } finally {
       this.isLoading = false;
     }
@@ -132,15 +140,15 @@ struct Index {
   }
 
   private async zoomIn(): Promise<void> {
-    if (this.zoom < 4.0) {
-      this.zoom = Math.min(this.zoom + 0.25, 4.0);
+    if (this.zoom < this.zoomMax) {
+      this.zoom = Math.min(this.zoom + this.zoomStep, this.zoomMax);
       await this.renderCurrent();
     }
   }
 
   private async zoomOut(): Promise<void> {
-    if (this.zoom > 0.5) {
-      this.zoom = Math.max(this.zoom - 0.25, 0.5);
+    if (this.zoom > this.zoomMin) {
+      this.zoom = Math.max(this.zoom - this.zoomStep, this.zoomMin);
       await this.renderCurrent();
     }
   }
@@ -227,6 +235,7 @@ struct Index {
       }
       .layoutWeight(1)
       .width('100%')
+      .backgroundColor('#FFFFFF')
 
       // 底部控制栏
       Column() {

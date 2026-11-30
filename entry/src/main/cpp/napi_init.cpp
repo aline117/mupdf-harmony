@@ -3,6 +3,8 @@
 #include <hilog/log.h>
 #include <napi/native_api.h>
 
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <string>
 
@@ -15,6 +17,11 @@ namespace {
 
 using mupdf_harmony::MuPdfEngine;
 using mupdf_harmony::RenderedPage;
+
+// external arraybuffer 的释放回调：NAPI/JS 侧不再持有该 buffer 时由 GC 调用
+void freePixelBuffer(napi_env /*env*/, void *data, void * /*hint*/) {
+    std::free(data);
+}
 
 // 抛出一个 Error，携带 message
 napi_value throwError(napi_env env, const char *message) {
@@ -113,9 +120,29 @@ napi_value RenderPage(napi_env env, napi_callback_info info) {
     napi_value result = nullptr;
     napi_create_object(env, &result);
 
-    void *copied = nullptr;
+    // 用 external arraybuffer 零拷贝包装像素数据：
+    // napi_create_buffer_copy / napi_create_arraybuffer 在本机 OHOS 上对 >=2MB
+    // 的缓冲区会失败，导致放大后页面空白。external buffer 由 native malloc，
+    // JS 侧通过 ArrayBuffer 视图访问，GC 时回调 freePixelBuffer 释放。
+    const size_t bufSize = page.pixels.size();
+    void *externalData = bufSize ? std::malloc(bufSize) : nullptr;
+    if (bufSize && !externalData) {
+        return throwError(env, "分配像素内存失败");
+    }
+    if (externalData) {
+        std::memcpy(externalData, page.pixels.data(), bufSize);
+    }
     napi_value pixels = nullptr;
-    napi_create_buffer_copy(env, page.pixels.size(), page.pixels.data(), &copied, &pixels);
+    napi_status st = napi_create_external_arraybuffer(
+        env, externalData, bufSize, freePixelBuffer, nullptr, &pixels);
+    char dbg[160];
+    snprintf(dbg, sizeof(dbg), "bufSize=%zu status=%d wh=%dx%d stride=%d",
+             bufSize, (int)st, page.width, page.height, page.stride);
+    OH_LOG_INFO(LOG_APP, "RenderPage %{public}s", dbg);
+    if (st != napi_ok || !pixels) {
+        std::free(externalData);
+        return throwError(env, "创建像素缓冲区失败");
+    }
     napi_set_named_property(env, result, "pixels", pixels);
 
     napi_value width = nullptr, height = nullptr, stride = nullptr;

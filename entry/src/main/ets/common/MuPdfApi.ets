@@ -1,6 +1,10 @@
 import image from '@ohos.multimedia.image';
 import { BusinessError } from '@ohos.base';
+import hilog from '@ohos.hilog';
 import mupdf, { RenderResult } from 'libmupdfnapi.so';
+
+const TAG = 'MuPdfApi';
+const DOMAIN = 0x3200;
 
 /**
  * MuPDF NAPI 的 ArkTS 封装。
@@ -53,11 +57,16 @@ export class MuPdfApi {
       throw new Error('文档尚未打开');
     }
     const result: RenderResult = mupdf.renderPage(this.handle, pageIndex, zoom);
+    hilog.info(DOMAIN, TAG,
+      'renderPage: %{public}d x %{public}d bytes=%{public}d stride=%{public}d',
+      result.width, result.height, result.pixels.byteLength, result.stride);
     const opts: image.InitializationOptions = {
       size: { height: result.height, width: result.width },
       pixelFormat: image.PixelMapFormat.RGBA_8888,
       alphaType: image.AlphaType.UNPREMUL
     };
-    return await image.createPixelMap(result.pixels, opts);
+    const pixelMap = await image.createPixelMap(result.pixels, opts);
+    hilog.info(DOMAIN, TAG, 'createPixelMap done');
+    return pixelMap;
   }
 }

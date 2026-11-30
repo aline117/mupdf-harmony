@@ -15,7 +15,7 @@
 | 通过系统文件选择器打开本地 PDF | ✅ |
 | 页面渲染（RGBA8888 → PixelMap） | ✅ |
 | 上一页 / 下一页 | ✅ |
-| 缩放（50% ~ 400%） | ✅ |
+| 缩放（50% ~ 200%，步长 5%） | ✅ |
 | 页码显示 | ✅ |
 | 目录 / 搜索 / 文本选择 / 注释 | ❌ 后续版本 |
 
@@ -115,7 +115,7 @@ entry/build/default/outputs/default/entry-default-unsigned.hap   (15 MB)
 | `closeDocument(handle): void` | 关闭单个文档 | — |
 | `closeAll(): void` | 关闭全部文档 | — |
 
-`renderPage` 的 `zoom` 为 MuPDF 缩放系数（1.0 ≈ 72dpi）；ArkUI 层用 `baseScale × 用户缩放` 换算。
+`renderPage` 的 `zoom` 为 MuPDF 缩放系数（1.0 ≈ 72dpi）；ArkUI 层百分比直接对应 `zoom`（100% = 1.0），无额外倍率系数，每次点 `+`/`−` 变化 5%。
 
 ---
 
@@ -125,6 +125,7 @@ entry/build/default/outputs/default/entry-default-unsigned.hap   (15 MB)
 - **渲染线程**：第一版为同步渲染，大页面在低端机上可能有短暂卡顿；`MuPdfEngine` 已用 mutex 串行化，多线程安全。后续可改为 `napi_create_async_work` 异步渲染。
 - **字体（中文/日文/韩文）**：CMake 启用了 `TOFU` + `TOFU_CJK_EXT` + `TOFU_NOTO` + `TOFU_SIL` 宏——保留 base14（urw）+ **CJK 字体 DroidSansFallback**，裁剪 SIL/NOTO 以控制体积。CJK 字体由 `scripts/gen-cjk-font.sh` 从 submodule 的 `resources/fonts/droid/DroidSansFallback.ttf` 生成，产物 `entry/src/main/cpp/generated_fonts/DroidSansFallback.ttf.c`（约 15MB）随工程提交、CMake 直接编译进 so。这样 PDF 中**未嵌入字体的中文**（如使用 STSong-Light 等标准 CJK 字体名的文档）也能正常显示，不再是豆腐块。⚠️ 关键：切勿定义 `TOFU_CJK`，它会跳过全部 CJK 字体导致中文无法显示。中文文件名的标题栏已通过 `decodeURIComponent` 正确解码 picker 返回的百分号编码 URI。
 - **特性裁剪**：`CMakeLists.txt` 中关闭了 JS / HTML / XPS / SVG / CBZ / 条码 / JPX / ICC 等，只保留 PDF + 内置图片解码；第三方库仅编译 zlib / freetype / jbig2dec / libjpeg（源文件用官方 `Makelists` 的精确清单，避免 glob 引入工具程序）。
+- **缩放与像素缓冲**：NAPI 层用 `napi_create_external_arraybuffer`（native `malloc` + GC 回调释放）零拷贝包装渲染结果。⚠️ 切勿改回 `napi_create_buffer_copy`/`napi_create_arraybuffer`——实测本机 OHOS NDK 上这两个 API 创建 ≥2MB 缓冲区会失败（status=1），导致放大后（100%+）页面空白；external arraybuffer 实测 7.7MB 仍正常。
 - **权限**：通过 `DocumentViewPicker` 选择文件获得临时授权，无需申请存储静态权限。
 - **独立交叉编译脚本**：`scripts/build-mupdf-ohos.sh` 保留用于脱离 DevEco 单独产出 `.a`（备用）；HAP 构建不依赖它。它仍默认从 submodule 读取源码（可用 `MUPDF_SRC` 覆盖）。
 - **许可**：MuPDF 使用 AGPL-3.0；商用需向 Artifex 获取商业授权（见 `third_party/mupdf/COPYING`）。
