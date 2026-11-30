@@ -31,13 +31,16 @@ struct Index {
   @State private isLoading: boolean = false;
   @State private tipText: string = '点击右上角「打开」选择本地 PDF';
   @State private readMode: ReadMode = ReadMode.Continuous;
-  @State private pageInputText: string = '1';
   @State private showFind: boolean = false;
   @State private findText: string = '';
   @State private viewHeight: number = 0;
+  @State private viewWidth: number = 0;
   @State private pageHeights: number[] = [];
 
   private readonly api: MuPdfApi = new MuPdfApi();
+  // 绑定 Scroll：滚动时用 currentOffset() 读取准确的绝对偏移，
+  // 不依赖已废弃 onScroll 回调参数（其单位/语义在不同 API 版本有差异）。
+  private readonly scroller: Scroller = new Scroller();
   // 缩放步长：每次点击 +/- 变化 5%
   private readonly zoomStep: number = 0.05;
   private readonly zoomMin: number = 0.5;
@@ -125,7 +128,6 @@ struct Index {
       this.pageTotal = pages;
       this.pageIndex = 0;
       this.zoom = 1.0;
-      this.pageInputText = '1';
       this.readMode = ReadMode.Continuous;
       this.pageHeights = [];
       for (let i = 0; i < pages; i++) {
@@ -190,7 +192,6 @@ struct Index {
         });
       }
       this.replaceViews(newViews);
-      this.pageInputText = String(this.pageIndex + 1);
       this.tipText = '';
     } catch (err) {
       const e = err as BusinessError;
@@ -316,41 +317,45 @@ struct Index {
     await this.renderCurrent();
   }
 
-  private jumpFromInput(): void {
-    const n = parseInt(this.pageInputText, 10);
-    if (!isNaN(n)) {
-      this.jumpToPage(n);
-    } else {
-      this.pageInputText = String(this.pageIndex + 1);
-    }
-  }
-
   private jumpFromFind(): void {
     const n = parseInt(this.findText, 10);
     if (!isNaN(n)) {
       this.jumpToPage(n);
       this.showFind = false;
     } else {
-      this.tipText = '查找失败：请输入有效页码';
+      this.tipText = '跳转失败：请输入有效页码';
     }
   }
 
-  /** 连续模式下，根据滚动位置推算当前可见页并更新页码 */
-  private updatePageByScroll(yOffset: number): void {
-    if (this.readMode !== ReadMode.Continuous || this.pageTotal <= 0) {
+  /**
+   * 连续模式下，根据滚动位置推算当前可见页并更新页码。
+   *
+   * 关键点：连续模式是「滑动窗口」——pageViews 只保存当前窗口内的若干页，
+   * 滚动偏移 yOffset 是相对当前窗口内容顶部的。因此必须只遍历 pageViews
+   * 累加窗口内每页的显示高度，不能从全局第 0 页累加（窗口 shift 后坐标系会错乱）。
+   */
+  private updatePageByScroll(): void {
+    if (this.readMode !== ReadMode.Continuous || this.pageViews.length === 0) {
       return;
     }
+    const yOffset = this.scroller.currentOffset().yOffset;
     const targetY = yOffset + this.viewHeight / 2;
     let accumulated = 0;
-    for (let i = 0; i < this.pageTotal; i++) {
-      const h = i < this.pageHeights.length ? this.pageHeights[i] : 0;
-      if (h <= 0) {
+    for (const view of this.pageViews) {
+      // 每页显示高度优先用 onAreaChange 实测值；尚未布局时用像素宽高比估算兜底。
+      let h = view.index < this.pageHeights.length ? this.pageHeights[view.index] : 0;
+      if (!(h > 0) && this.viewWidth > 0 && view.width > 0) {
+        h = this.viewWidth * view.height / view.width;
+      }
+      if (!(h > 0)) {
         continue;
       }
-      if (targetY >= accumulated && targetY < accumulated + h) {
-        if (i !== this.pageIndex) {
-          this.pageIndex = i;
-          this.pageInputText = String(i + 1);
+      h += 8; // 连续模式下每页的 margin.bottom
+      if (targetY < accumulated + h) {
+        if (view.index !== this.pageIndex) {
+          this.pageIndex = view.index;
+          hilog.info(DOMAIN, TAG, 'pageByScroll: page=%{public}d y=%{public}d',
+            view.index + 1, Math.round(yOffset));
         }
         return;
       }
@@ -361,6 +366,10 @@ struct Index {
   /** 记录每页在屏幕上的实际高度，供滚动计算使用 */
   private setPageHeight(index: number, height: number): void {
     if (index < 0 || index >= this.pageTotal || height <= 0) {
+      return;
+    }
+    // 值未变化时不写 @State，避免 onAreaChange -> build -> onAreaChange 反复触发。
+    if (this.pageHeights[index] === height) {
       return;
     }
     const heights = this.pageHeights.slice();
@@ -417,7 +426,7 @@ struct Index {
       // 文档显示区
       Stack() {
         if (this.pageViews.length > 0) {
-          Scroll() {
+          Scroll(this.scroller) {
             Column() {
               ForEach(this.readMode === ReadMode.Single ? this.pageViews.slice(0, 1) : this.pageViews,
                 (view: PageView) => {
@@ -446,16 +455,20 @@ struct Index {
           .align(Alignment.Top)
           .onAreaChange((_oldValue: Area, newValue: Area) => {
             this.viewHeight = newValue.height as number;
+            this.viewWidth = newValue.width as number;
           })
           .onReachEnd(() => {
             if (this.readMode === ReadMode.Continuous) {
               this.loadAdjacentPage(1);
             }
           })
-          .onScroll((_xOffset: number, yOffset: number) => {
+          // onDidScroll（替代已废弃的 onScroll）在手势/控制器/回弹滚动时均触发。
+          // 其回调参数是「每帧偏移量」而非绝对位置，故一律忽略，
+          // 绝对偏移统一由 scroller.currentOffset() 读取。
+          .onDidScroll((_xOffset: number, _yOffset: number, _state: ScrollState) => {
             if (this.readMode === ReadMode.Continuous) {
-              this.updatePageByScroll(yOffset);
-              if (yOffset < 8) {
+              this.updatePageByScroll();
+              if (this.scroller.currentOffset().yOffset < 8) {
                 this.loadAdjacentPage(-1);
               }
             }
@@ -493,10 +506,10 @@ struct Index {
       .width('100%')
       .backgroundColor('#FFFFFF')
 
-      // 查找栏（从「⋯」菜单打开，用于按页码快速跳转）
+      // 跳页栏（点左下角页码，或从「⋯」菜单打开，用于按页码快速跳转）
       if (this.showFind) {
         Row() {
-          Text('查找:')
+          Text('跳页:')
             .fontSize(14)
             .fontColor('#333333')
             .margin({ right: 8 })
@@ -532,17 +545,19 @@ struct Index {
 
       // 底部工具栏：页码 / 上一页 / 下一页 / 阅读模式 / 缩小 / 放大 / 更多
       Row() {
-        TextInput({ text: this.pageInputText })
+        // 用 Text 而非 TextInput 显示当前页：TextInput 的 text 参数不保证随
+        // @State 变化刷新（用户手动输入后由组件内部文本状态接管），会导致
+        // 滚动时内部 pageIndex 已更新、界面数字却不动。点击可弹出跳页输入。
+        Text(String(this.pageIndex + 1))
           .width(56)
           .height(32)
           .fontSize(14)
+          .fontColor('#333333')
           .textAlign(TextAlign.Center)
           .backgroundColor('#F5F5F5')
-          .onChange((value: string) => {
-            this.pageInputText = value;
-          })
-          .onSubmit(() => {
-            this.jumpFromInput();
+          .onClick(() => {
+            this.findText = String(this.pageIndex + 1);
+            this.showFind = true;
           })
 
         Text(`/ ${this.pageTotal}`)
@@ -624,7 +639,7 @@ struct Index {
           .margin({ left: 8 })
           .bindMenu([
             { value: '打开 PDF', action: () => { this.openPdf(); } },
-            { value: this.showFind ? '关闭查找' : '查找', action: () => { this.showFind = !this.showFind; } },
+            { value: this.showFind ? '关闭跳页' : '跳页', action: () => { this.showFind = !this.showFind; } },
             { value: this.readMode === ReadMode.Single ? '连续页面模式' : '单页模式',
               action: () => { this.toggleReadMode(); } },
             { value: '适合宽度 100%', action: () => { this.setZoom(1.0); } },

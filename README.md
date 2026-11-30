@@ -16,22 +16,22 @@
 | 页面渲染（RGBA8888 → PixelMap） | ✅ |
 | 上一页 / 下一页 | ✅ |
 | 缩放（50% ~ 200%，步长 5%） | ✅ |
-| 页码显示与输入跳转 | ✅ |
+| 页码显示（滚动跟随）、点页码弹「跳页」输入跳转 | ✅ |
 | 单页 / 适合宽度连续页面模式 | ✅ |
-| 工具栏「⋯」更多菜单（打开、查找、预设缩放、关于） | ✅ |
+| 工具栏「⋯」更多菜单（打开、跳页、预设缩放、关于） | ✅ |
 | 目录 / 文本搜索 / 文本选择 / 注释 | ❌ 后续版本 |
 
 ### 工具栏（默认显示在底部）
 
 底部工具栏从左到右为：
 
-`页码输入 / 总页数`　`←`　`→`　`阅读模式`　`−`　`百分比`　`＋`　`⋯`
+`当前页码 / 总页数`　`←`　`→`　`阅读模式`　`−`　`百分比`　`＋`　`⋯`
 
-- 页码输入框：输入页码后回车或点击可跳转。
+- 左下角显示当前页码（纯 `Text`，随滚动实时刷新）；点击它或从「⋯」菜单选「跳页」会弹出「跳页」输入框，输入页码回车或点「跳转」即可跳转。
 - `←` / `→`：上一页 / 下一页。
 - 阅读模式：默认 **适合宽度连续页面**（`▤`），可切换到单页（`▢`）；连续模式滚动时页码跟随可见页变化，并按需加载相邻页，最多驻留 12 页以控制内存。
 - `−` / `＋`：按 5% 步长缩放，范围 50% ~ 200%；默认 100%。
-- `⋯` 更多菜单：打开 PDF、查找（按页码跳转）、切换阅读模式、适合宽度 100%、50%、200%、关于。
+- `⋯` 更多菜单：打开 PDF、跳页（按页码跳转）、切换阅读模式、适合宽度 100%、50%、200%、关于。
 - 翻页、阅读模式、缩放和更多按钮使用 `resources/base/media/ic_*.svg` 矢量图标，不是文字字符。
 
 ---
@@ -141,7 +141,8 @@ entry/build/default/outputs/default/entry-default-unsigned.hap   (15 MB)
 - **字体（中文/日文/韩文）**：CMake 启用了 `TOFU` + `TOFU_CJK_EXT` + `TOFU_NOTO` + `TOFU_SIL` 宏——保留 base14（urw）+ **CJK 字体 DroidSansFallback**，裁剪 SIL/NOTO 以控制体积。CJK 字体由 `scripts/gen-cjk-font.sh` 从 submodule 的 `resources/fonts/droid/DroidSansFallback.ttf` 生成，产物 `entry/src/main/cpp/generated_fonts/DroidSansFallback.ttf.c`（约 15MB）随工程提交、CMake 直接编译进 so。这样 PDF 中**未嵌入字体的中文**（如使用 STSong-Light 等标准 CJK 字体名的文档）也能正常显示，不再是豆腐块。⚠️ 关键：切勿定义 `TOFU_CJK`，它会跳过全部 CJK 字体导致中文无法显示。中文文件名的标题栏已通过 `decodeURIComponent` 正确解码 picker 返回的百分号编码 URI。
 - **特性裁剪**：`CMakeLists.txt` 中关闭了 JS / HTML / XPS / SVG / CBZ / 条码 / JPX / ICC 等，只保留 PDF + 内置图片解码；第三方库仅编译 zlib / freetype / jbig2dec / libjpeg（源文件用官方 `Makelists` 的精确清单，避免 glob 引入工具程序）。
 - **缩放与像素缓冲**：NAPI 层用 `napi_create_external_arraybuffer`（native `malloc` + GC 回调释放）零拷贝包装渲染结果。⚠️ 切勿改回 `napi_create_buffer_copy`/`napi_create_arraybuffer`——实测本机 OHOS NDK 上这两个 API 创建 ≥2MB 缓冲区会失败（status=1），导致放大后（100%+）页面空白；external arraybuffer 实测 7.7MB 仍正常。
-- **连续滚动**：`Scroll` 内的每页 `Image` 必须按页面像素宽高比设置外层 `Column` 的 `.aspectRatio(view.width / view.height)`（页面尺寸由 `pixelMap.getImageInfoSync()` 读取并存进 `PageView`）。⚠️ 若只给 `Image` 设 `width('100%')` 而不撑开高度，`Scroll` 内容高度会塌陷、滚动范围趋近于 0，表现为"滚动时页面不动"且频繁误触发 `onReachEnd`。`onScroll` 按可见页更新页码、`onReachEnd` 追加下一页、顶部 `onScroll` 加载上一页。
+- **连续滚动**：`Scroll` 内的每页 `Image` 必须按页面像素宽高比设置外层 `Column` 的 `.aspectRatio(view.width / view.height)`（页面尺寸由 `pixelMap.getImageInfoSync()` 读取并存进 `PageView`）。⚠️ 若只给 `Image` 设 `width('100%')` 而不撑开高度，`Scroll` 内容高度会塌陷、滚动范围趋近于 0，表现为"滚动时页面不动"且频繁误触发 `onReachEnd`。
+- **滚动页码跟随**：⚠️ 三个易踩的坑——(1) 页码显示必须用纯 `Text` 绑定 `@State pageIndex`，若用 `TextInput({ text: ... })`，其 `text` 参数不保证随 `@State` 刷新（用户手动输入后由组件内部文本状态接管），会出现"内部页码已更新、界面数字不动"；(2) `onScroll` 已废弃且其回调参数是「每帧偏移量」而非绝对位置，改用 `onDidScroll` 作为触发信号，绝对偏移统一由 `Scroller.currentOffset().yOffset` 读取；(3) 连续模式是「滑动窗口」，页码计算只能累加当前 `pageViews` 窗口内各页的显示高度，不能从全局第 0 页累加（窗口 shift 后坐标系会错乱）。每页高度由 `onAreaChange` 实测、未布局时用像素宽高比估算兜底。`onReachEnd` 追加下一页、顶部 `onDidScroll` 加载上一页。
 - **权限**：通过 `DocumentViewPicker` 选择文件获得临时授权，无需申请存储静态权限。
 - **独立交叉编译脚本**：`scripts/build-mupdf-ohos.sh` 保留用于脱离 DevEco 单独产出 `.a`（备用）；HAP 构建不依赖它。它仍默认从 submodule 读取源码（可用 `MUPDF_SRC` 覆盖）。
 - **许可**：MuPDF 使用 AGPL-3.0；商用需向 Artifex 获取商业授权（见 `third_party/mupdf/COPYING`）。
