@@ -8,6 +8,16 @@ import { MuPdfApi } from '../common/MuPdfApi';
 const TAG = 'MuPdfReader';
 const DOMAIN = 0x3200;
 
+enum ReadMode {
+  Single = 0,
+  Continuous = 1
+}
+
+interface PageView {
+  index: number;
+  pixelMap: image.PixelMap;
+}
+
 @Entry
 @Component
 struct Index {
@@ -15,21 +25,52 @@ struct Index {
   @State private pageIndex: number = 0;
   @State private pageTotal: number = 0;
   @State private zoom: number = 1.0;
-  @State private pixelMap: image.PixelMap | undefined = undefined;
+  @State private pageViews: PageView[] = [];
   @State private isLoading: boolean = false;
-  @State private tipText: string = '点击下方「打开 PDF」选择本地文件';
+  @State private tipText: string = '点击右上角「打开」选择本地 PDF';
+  @State private readMode: ReadMode = ReadMode.Single;
+  @State private pageInputText: string = '1';
+  @State private showFind: boolean = false;
+  @State private findText: string = '';
 
   private readonly api: MuPdfApi = new MuPdfApi();
   // 缩放步长：每次点击 +/- 变化 5%
   private readonly zoomStep: number = 0.05;
   private readonly zoomMin: number = 0.5;
   private readonly zoomMax: number = 2.0;
+  // 连续模式下最多同时保留的页面数，避免大文档占满内存
+  private readonly maxContinuousPages: number = 12;
+
+  private continuousStart: number = 0;
+  private continuousEnd: number = -1;
+  private loadingMore: boolean = false;
+  private lastPrependTs: number = 0;
 
   aboutToDisappear(): void {
     this.api.close();
-    if (this.pixelMap) {
-      this.pixelMap.release();
-      this.pixelMap = undefined;
+    this.releaseViews(this.pageViews);
+    this.pageViews = [];
+  }
+
+  /** 释放已经不再显示的 PixelMap */
+  private releaseViews(views: PageView[]): void {
+    for (const v of views) {
+      try {
+        v.pixelMap.release();
+      } catch (e) {
+        // 忽略重复释放异常
+      }
+    }
+  }
+
+  /** 替换页面列表；旧 PixelMap 延迟释放，避免界面引用到已释放对象 */
+  private replaceViews(newViews: PageView[]): void {
+    const oldViews: PageView[] = this.pageViews;
+    this.pageViews = newViews;
+    if (oldViews.length > 0) {
+      setTimeout(() => {
+        this.releaseViews(oldViews);
+      }, 0);
     }
   }
 
@@ -75,9 +116,17 @@ struct Index {
         this.tipText = '不是有效的 PDF 文件';
         return;
       }
+      this.releaseViews(this.pageViews);
+      this.pageViews = [];
       this.pageTotal = pages;
       this.pageIndex = 0;
       this.zoom = 1.0;
+      this.pageInputText = '1';
+      this.readMode = ReadMode.Single;
+      this.continuousStart = 0;
+      this.continuousEnd = -1;
+      this.showFind = false;
+      this.findText = '';
       await this.renderCurrent();
     } catch (err) {
       const e = err as BusinessError;
@@ -95,7 +144,7 @@ struct Index {
   }
 
   /**
-   * 渲染当前页并更新 PixelMap。
+   * 渲染当前视图：单页模式只渲染当前页；连续模式渲染当前页附近窗口。
    */
   private async renderCurrent(): Promise<void> {
     if (!this.api.isOpen()) {
@@ -103,15 +152,31 @@ struct Index {
     }
     this.isLoading = true;
     try {
+      const indices: number[] = [];
+      if (this.readMode === ReadMode.Single) {
+        indices.push(this.pageIndex);
+      } else {
+        const start = Math.max(0, this.pageIndex - 1);
+        const end = Math.min(this.pageTotal - 1, this.pageIndex + 1);
+        for (let i = start; i <= end && indices.length < this.maxContinuousPages; i++) {
+          indices.push(i);
+        }
+        this.continuousStart = start;
+        this.continuousEnd = indices.length > 0 ? indices[indices.length - 1] : end;
+      }
+
       // UI 百分比直接对应渲染倍率：100% = 1.0（72dpi 基准），不再乘额外系数
       const zoom = this.zoom;
-      hilog.info(DOMAIN, TAG, 'renderPage: page=%{public}d zoomPct=%{public}d',
-        this.pageIndex, Math.round(zoom * 100));
-      const newPixelMap = await this.api.renderPage(this.pageIndex, zoom);
-      if (this.pixelMap) {
-        this.pixelMap.release();
+      hilog.info(DOMAIN, TAG, 'renderPage: page=%{public}d zoomPct=%{public}d count=%{public}d',
+        this.pageIndex, Math.round(zoom * 100), indices.length);
+
+      const newViews: PageView[] = [];
+      for (const idx of indices) {
+        const pixelMap = await this.api.renderPage(idx, zoom);
+        newViews.push({ index: idx, pixelMap: pixelMap });
       }
-      this.pixelMap = newPixelMap;
+      this.replaceViews(newViews);
+      this.pageInputText = String(this.pageIndex + 1);
       this.tipText = '';
     } catch (err) {
       const e = err as BusinessError;
@@ -122,6 +187,64 @@ struct Index {
       this.tipText = `渲染失败：${msg}`;
     } finally {
       this.isLoading = false;
+    }
+  }
+
+  /** 连续滚动时按需加载前/后一页，并限制同时驻留的页数 */
+  private async loadAdjacentPage(direction: number): Promise<void> {
+    if (this.readMode !== ReadMode.Continuous || this.loadingMore || !this.api.isOpen()) {
+      return;
+    }
+    if (direction < 0) {
+      const now = Date.now();
+      if (now - this.lastPrependTs < 800) {
+        return;
+      }
+      this.lastPrependTs = now;
+    }
+    const target = direction > 0 ? this.continuousEnd + 1 : this.continuousStart - 1;
+    if (target < 0 || target >= this.pageTotal || target === this.pageIndex) {
+      return;
+    }
+    this.loadingMore = true;
+    try {
+      const current: PageView[] = this.pageViews.slice();
+      const loadedCount = this.continuousEnd - this.continuousStart + 1;
+      if (loadedCount >= this.maxContinuousPages) {
+        if (direction > 0) {
+          const removed = current.shift();
+          if (removed) {
+            const pm = removed.pixelMap;
+            setTimeout(() => {
+              try { pm.release(); } catch (e) { }
+            }, 0);
+          }
+          this.continuousStart += 1;
+        } else {
+          const removed = current.pop();
+          if (removed) {
+            const pm = removed.pixelMap;
+            setTimeout(() => {
+              try { pm.release(); } catch (e) { }
+            }, 0);
+          }
+          this.continuousEnd -= 1;
+        }
+      }
+      const pixelMap = await this.api.renderPage(target, this.zoom);
+      const view: PageView = { index: target, pixelMap: pixelMap };
+      if (direction > 0) {
+        current.push(view);
+        this.continuousEnd = target;
+      } else {
+        current.unshift(view);
+        this.continuousStart = target;
+      }
+      this.pageViews = current;
+    } catch (err) {
+      hilog.error(DOMAIN, TAG, 'loadAdjacentPage failed: %{public}s', JSON.stringify(err));
+    } finally {
+      this.loadingMore = false;
     }
   }
 
@@ -139,17 +262,56 @@ struct Index {
     }
   }
 
-  private async zoomIn(): Promise<void> {
-    if (this.zoom < this.zoomMax) {
-      this.zoom = Math.min(this.zoom + this.zoomStep, this.zoomMax);
-      await this.renderCurrent();
+  private async setZoom(value: number): Promise<void> {
+    const clamped = Math.min(this.zoomMax, Math.max(this.zoomMin, value));
+    if (Math.abs(clamped - this.zoom) < 0.001) {
+      return;
     }
+    this.zoom = clamped;
+    await this.renderCurrent();
+  }
+
+  private async zoomIn(): Promise<void> {
+    await this.setZoom(this.zoom + this.zoomStep);
   }
 
   private async zoomOut(): Promise<void> {
-    if (this.zoom > this.zoomMin) {
-      this.zoom = Math.max(this.zoom - this.zoomStep, this.zoomMin);
-      await this.renderCurrent();
+    await this.setZoom(this.zoom - this.zoomStep);
+  }
+
+  private async toggleReadMode(): Promise<void> {
+    this.readMode = this.readMode === ReadMode.Single ? ReadMode.Continuous : ReadMode.Single;
+    await this.renderCurrent();
+  }
+
+  private async jumpToPage(pageNo: number): Promise<void> {
+    if (this.pageTotal <= 0 || isNaN(pageNo)) {
+      return;
+    }
+    const target = Math.max(1, Math.min(this.pageTotal, Math.floor(pageNo)));
+    if (target - 1 === this.pageIndex) {
+      return;
+    }
+    this.pageIndex = target - 1;
+    await this.renderCurrent();
+  }
+
+  private jumpFromInput(): void {
+    const n = parseInt(this.pageInputText, 10);
+    if (!isNaN(n)) {
+      this.jumpToPage(n);
+    } else {
+      this.pageInputText = String(this.pageIndex + 1);
+    }
+  }
+
+  private jumpFromFind(): void {
+    const n = parseInt(this.findText, 10);
+    if (!isNaN(n)) {
+      this.jumpToPage(n);
+      this.showFind = false;
+    } else {
+      this.tipText = '查找失败：请输入有效页码';
     }
   }
 
@@ -188,25 +350,181 @@ struct Index {
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
           .layoutWeight(1)
+        Button('打开')
+          .height(32)
+          .fontSize(14)
+          .onClick(() => this.openPdf())
       }
       .width('100%')
-      .height(56)
+      .height(52)
       .padding({ left: 16, right: 16 })
       .backgroundColor('#FFFFFF')
       .shadow({ radius: 4, color: '#1A000000', offsetY: 2 })
 
+      // 工具栏：页码 / 上一页 / 下一页 / 阅读模式 / 缩小 / 放大 / 更多
+      Row() {
+        TextInput({ text: this.pageInputText })
+          .width(56)
+          .height(32)
+          .fontSize(14)
+          .textAlign(TextAlign.Center)
+          .backgroundColor('#F5F5F5')
+          .onChange((value: string) => {
+            this.pageInputText = value;
+          })
+          .onSubmit(() => {
+            this.jumpFromInput();
+          })
+
+        Text(`/ ${this.pageTotal}`)
+          .fontSize(12)
+          .fontColor('#666666')
+          .margin({ left: 4, right: 8 })
+
+        Button('←')
+          .width(36)
+          .height(36)
+          .fontSize(18)
+          .backgroundColor('#FFFFFF')
+          .fontColor('#333333')
+          .enabled(this.pageIndex > 0)
+          .onClick(() => this.prevPage())
+
+        Button('→')
+          .width(36)
+          .height(36)
+          .fontSize(18)
+          .backgroundColor('#FFFFFF')
+          .fontColor('#333333')
+          .margin({ left: 4 })
+          .enabled(this.pageIndex < this.pageTotal - 1)
+          .onClick(() => this.nextPage())
+
+        Button(this.readMode === ReadMode.Single ? '▢' : '▤')
+          .width(40)
+          .height(36)
+          .fontSize(18)
+          .backgroundColor(this.readMode === ReadMode.Continuous ? '#E3F0FF' : '#FFFFFF')
+          .fontColor('#333333')
+          .margin({ left: 8 })
+          .onClick(() => this.toggleReadMode())
+
+        Button('−')
+          .width(36)
+          .height(36)
+          .fontSize(18)
+          .backgroundColor('#FFFFFF')
+          .fontColor('#333333')
+          .margin({ left: 8 })
+          .onClick(() => this.zoomOut())
+
+        Text(`${Math.round(this.zoom * 100)}%`)
+          .fontSize(12)
+          .fontColor('#333333')
+          .width(46)
+          .textAlign(TextAlign.Center)
+
+        Button('＋')
+          .width(36)
+          .height(36)
+          .fontSize(18)
+          .backgroundColor('#FFFFFF')
+          .fontColor('#333333')
+          .onClick(() => this.zoomIn())
+
+        Button('⋯')
+          .width(38)
+          .height(36)
+          .fontSize(20)
+          .backgroundColor('#FFFFFF')
+          .fontColor('#333333')
+          .margin({ left: 8 })
+          .bindMenu([
+            { value: '打开 PDF', action: () => { this.openPdf(); } },
+            { value: this.showFind ? '关闭查找' : '查找', action: () => { this.showFind = !this.showFind; } },
+            { value: this.readMode === ReadMode.Single ? '连续页面模式' : '单页模式',
+              action: () => { this.toggleReadMode(); } },
+            { value: '适合宽度 100%', action: () => { this.setZoom(1.0); } },
+            { value: '50%', action: () => { this.setZoom(0.5); } },
+            { value: '200%', action: () => { this.setZoom(2.0); } },
+            { value: '关于', action: () => { this.tipText = 'MuPDF 阅读器 · HarmonyOS API 26'; } }
+          ])
+      }
+      .width('100%')
+      .height(52)
+      .padding({ left: 8, right: 8 })
+      .backgroundColor('#FFFFFF')
+      .border({ width: { bottom: 1 }, color: '#EEEEEE' })
+
+      // 查找栏（从「⋯」菜单打开，用于按页码快速跳转）
+      if (this.showFind) {
+        Row() {
+          Text('查找:')
+            .fontSize(14)
+            .fontColor('#333333')
+            .margin({ right: 8 })
+          TextInput({ text: this.findText, placeholder: '输入页码' })
+            .width(140)
+            .height(32)
+            .fontSize(14)
+            .backgroundColor('#F5F5F5')
+            .onChange((value: string) => {
+              this.findText = value;
+            })
+            .onSubmit(() => {
+              this.jumpFromFind();
+            })
+          Button('跳转')
+            .height(32)
+            .fontSize(14)
+            .margin({ left: 8 })
+            .onClick(() => this.jumpFromFind())
+          Button('关闭')
+            .height(32)
+            .fontSize(14)
+            .margin({ left: 8 })
+            .onClick(() => {
+              this.showFind = false;
+            })
+        }
+        .width('100%')
+        .height(48)
+        .padding({ left: 12, right: 12 })
+        .backgroundColor('#FAFAFA')
+      }
+
       // 文档显示区
       Stack() {
-        if (this.pixelMap) {
+        if (this.pageViews.length > 0) {
           Scroll() {
-            Image(this.pixelMap)
-              .objectFit(ImageFit.Contain)
-              .width('100%')
-              .backgroundColor('#FFFFFF')
+            Column() {
+              ForEach(this.readMode === ReadMode.Single ? this.pageViews.slice(0, 1) : this.pageViews,
+                (view: PageView) => {
+                  Image(view.pixelMap)
+                    .objectFit(ImageFit.Contain)
+                    .width('100%')
+                    .backgroundColor('#FFFFFF')
+                    .margin({
+                      bottom: this.readMode === ReadMode.Continuous ? 8 : 0
+                    })
+                },
+                (view: PageView) => String(view.index))
+            }
+            .width('100%')
           }
           .width('100%')
           .height('100%')
           .align(Alignment.Top)
+          .onReachEnd(() => {
+            if (this.readMode === ReadMode.Continuous) {
+              this.loadAdjacentPage(1);
+            }
+          })
+          .onScroll((_xOffset: number, yOffset: number) => {
+            if (this.readMode === ReadMode.Continuous && yOffset < 8) {
+              this.loadAdjacentPage(-1);
+            }
+          })
         } else {
           Column() {
             Text(this.tipText)
@@ -214,6 +532,9 @@ struct Index {
               .fontColor('#888888')
               .textAlign(TextAlign.Center)
               .padding(24)
+            Button('打开 PDF')
+              .onClick(() => this.openPdf())
+              .margin({ top: 16 })
           }
           .width('100%')
           .height('100%')
@@ -236,61 +557,6 @@ struct Index {
       .layoutWeight(1)
       .width('100%')
       .backgroundColor('#FFFFFF')
-
-      // 底部控制栏
-      Column() {
-        Row() {
-          Text(`第 ${this.pageIndex + 1} / ${this.pageTotal} 页`)
-            .fontSize(14)
-            .fontColor('#333333')
-          Blank()
-          Text(`${Math.round(this.zoom * 100)}%`)
-            .fontSize(14)
-            .fontColor('#333333')
-        }
-        .width('100%')
-        .padding({ left: 16, right: 16, top: 8, bottom: 8 })
-
-        Row() {
-          Button('打开 PDF')
-            .onClick(() => this.openPdf())
-            .layoutWeight(1)
-            .height(40)
-            .margin({ right: 8 })
-
-          Button('上一页')
-            .onClick(() => this.prevPage())
-            .layoutWeight(1)
-            .height(40)
-            .margin({ right: 8 })
-            .enabled(this.pageIndex > 0)
-
-          Button('下一页')
-            .onClick(() => this.nextPage())
-            .layoutWeight(1)
-            .height(40)
-            .enabled(this.pageIndex < this.pageTotal - 1)
-        }
-        .width('100%')
-        .padding({ left: 16, right: 16 })
-
-        Row() {
-          Button('−')
-            .onClick(() => this.zoomOut())
-            .width(56)
-            .height(40)
-            .margin({ right: 8 })
-
-          Button('+')
-            .onClick(() => this.zoomIn())
-            .width(56)
-            .height(40)
-        }
-        .width('100%')
-        .padding({ left: 16, right: 16, top: 8, bottom: 16 })
-      }
-      .width('100%')
-      .backgroundColor('#F5F5F5')
     }
     .width('100%')
     .height('100%')
