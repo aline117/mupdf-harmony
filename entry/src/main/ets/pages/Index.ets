@@ -28,10 +28,12 @@ struct Index {
   @State private pageViews: PageView[] = [];
   @State private isLoading: boolean = false;
   @State private tipText: string = '点击右上角「打开」选择本地 PDF';
-  @State private readMode: ReadMode = ReadMode.Single;
+  @State private readMode: ReadMode = ReadMode.Continuous;
   @State private pageInputText: string = '1';
   @State private showFind: boolean = false;
   @State private findText: string = '';
+  @State private viewHeight: number = 0;
+  @State private pageHeights: number[] = [];
 
   private readonly api: MuPdfApi = new MuPdfApi();
   // 缩放步长：每次点击 +/- 变化 5%
@@ -122,7 +124,11 @@ struct Index {
       this.pageIndex = 0;
       this.zoom = 1.0;
       this.pageInputText = '1';
-      this.readMode = ReadMode.Single;
+      this.readMode = ReadMode.Continuous;
+      this.pageHeights = [];
+      for (let i = 0; i < pages; i++) {
+        this.pageHeights.push(0);
+      }
       this.continuousStart = 0;
       this.continuousEnd = -1;
       this.showFind = false;
@@ -315,6 +321,39 @@ struct Index {
     }
   }
 
+  /** 连续模式下，根据滚动位置推算当前可见页并更新页码 */
+  private updatePageByScroll(yOffset: number): void {
+    if (this.readMode !== ReadMode.Continuous || this.pageTotal <= 0) {
+      return;
+    }
+    const targetY = yOffset + this.viewHeight / 2;
+    let accumulated = 0;
+    for (let i = 0; i < this.pageTotal; i++) {
+      const h = i < this.pageHeights.length ? this.pageHeights[i] : 0;
+      if (h <= 0) {
+        continue;
+      }
+      if (targetY >= accumulated && targetY < accumulated + h) {
+        if (i !== this.pageIndex) {
+          this.pageIndex = i;
+          this.pageInputText = String(i + 1);
+        }
+        return;
+      }
+      accumulated += h;
+    }
+  }
+
+  /** 记录每页在屏幕上的实际高度，供滚动计算使用 */
+  private setPageHeight(index: number, height: number): void {
+    if (index < 0 || index >= this.pageTotal || height <= 0) {
+      return;
+    }
+    const heights = this.pageHeights.slice();
+    heights[index] = height;
+    this.pageHeights = heights;
+  }
+
   private fileNameOf(uri: string): string {
     if (!uri) {
       return '';
@@ -368,13 +407,19 @@ struct Index {
             Column() {
               ForEach(this.readMode === ReadMode.Single ? this.pageViews.slice(0, 1) : this.pageViews,
                 (view: PageView) => {
-                  Image(view.pixelMap)
-                    .objectFit(ImageFit.Contain)
-                    .width('100%')
-                    .backgroundColor('#FFFFFF')
-                    .margin({
-                      bottom: this.readMode === ReadMode.Continuous ? 8 : 0
-                    })
+                  Column() {
+                    Image(view.pixelMap)
+                      .objectFit(ImageFit.Contain)
+                      .width('100%')
+                      .backgroundColor('#FFFFFF')
+                  }
+                  .width('100%')
+                  .margin({
+                    bottom: this.readMode === ReadMode.Continuous ? 8 : 0
+                  })
+                  .onAreaChange((_oldValue: Area, newValue: Area) => {
+                    this.setPageHeight(view.index, newValue.height as number);
+                  })
                 },
                 (view: PageView) => String(view.index))
             }
@@ -383,14 +428,20 @@ struct Index {
           .width('100%')
           .height('100%')
           .align(Alignment.Top)
+          .onAreaChange((_oldValue: Area, newValue: Area) => {
+            this.viewHeight = newValue.height as number;
+          })
           .onReachEnd(() => {
             if (this.readMode === ReadMode.Continuous) {
               this.loadAdjacentPage(1);
             }
           })
           .onScroll((_xOffset: number, yOffset: number) => {
-            if (this.readMode === ReadMode.Continuous && yOffset < 8) {
-              this.loadAdjacentPage(-1);
+            if (this.readMode === ReadMode.Continuous) {
+              this.updatePageByScroll(yOffset);
+              if (yOffset < 8) {
+                this.loadAdjacentPage(-1);
+              }
             }
           })
         } else {
