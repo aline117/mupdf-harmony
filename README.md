@@ -89,12 +89,15 @@ node "D:/Program Files/Huawei/DevEco Studio/tools/hvigor/bin/hvigorw.js" \
   assembleHap --mode module -p module=entry@default -p product=default --parallel
 ```
 
-实测结果（2026-12-01）：**BUILD SUCCESSFUL，33/33 tasks 通过，42 秒**，CMake 从源码编译约 270 个 C 文件，产物：
+实测结果（2026-12-01）：**BUILD SUCCESSFUL，33/33 tasks 通过，约 37 秒**，CMake 从源码为每种 ABI 编译约 270 个 C 文件，产物：
 ```
-entry/build/default/outputs/default/entry-default-unsigned.hap   (7.4 MB)
-  └─ libs/arm64-v8a/libmupdfnapi.so  (6.05 MB, 已 strip，内含 MuPDF)
-  └─ libs/arm64-v8a/libc++_shared.so
+entry/build/default/outputs/default/entry-default-unsigned.hap   (15 MB)
+  ├─ libs/arm64-v8a/libmupdfnapi.so  (6.05 MB, 已 strip，内含 MuPDF)
+  ├─ libs/arm64-v8a/libc++_shared.so
+  ├─ libs/x86_64/libmupdfnapi.so     (5.82 MB, 已 strip，内含 MuPDF)
+  └─ libs/x86_64/libc++_shared.so
 ```
+> 模拟器为 x86_64，若只配 `arm64-v8a` 会报 `install parse native so failed`（错误码 9568347）。两种 ABI 都配置即可同时支持真机与模拟器。
 
 > 命令行构建的是 **unsigned.hap**；如需安装到真机，请在 DevEco Studio 里配置签名后重新构建签名为 `entry-default-signed.hap`。
 
@@ -118,7 +121,7 @@ entry/build/default/outputs/default/entry-default-unsigned.hap   (7.4 MB)
 
 ## 五、注意事项与已知限制
 
-- **CPU 架构**：目前只构建 `arm64-v8a`（当前鸿蒙主力机型）。如需 x86_64 模拟器，在 `build-profile.json5` 的 `abiFilters` 中补充即可，CMake 会用对应 toolchain 重新编译全部源码。
+- **CPU 架构**：同时构建 `arm64-v8a`（真机）与 `x86_64`（模拟器），配置在 `entry/build-profile.json5` 的 `abiFilters`。CMake 会用 OHOS NDK toolchain 为每种架构分别编译全部 MuPDF 源码。两种 ABI 的 HAP 约 15MB。
 - **渲染线程**：第一版为同步渲染，大页面在低端机上可能有短暂卡顿；`MuPdfEngine` 已用 mutex 串行化，多线程安全。后续可改为 `napi_create_async_work` 异步渲染。
 - **字体**：CMake 启用了 `TOFU*` 系列宏，仅编译 base14（urw）内置字体，裁剪 SIL/NOTO/CJK，避免引用未生成的字体资源；PDF 自带字体子集的中文显示正常。
 - **特性裁剪**：`CMakeLists.txt` 中关闭了 JS / HTML / XPS / SVG / CBZ / 条码 / JPX / ICC 等，只保留 PDF + 内置图片解码；第三方库仅编译 zlib / freetype / jbig2dec / libjpeg（源文件用官方 `Makelists` 的精确清单，避免 glob 引入工具程序）。
