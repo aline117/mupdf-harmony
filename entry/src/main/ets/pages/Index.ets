@@ -146,8 +146,28 @@ struct Index {
   }
 
   private fileNameOf(uri: string): string {
-    const parts = uri.split('/');
-    return parts.length > 0 ? parts[parts.length - 1] : uri;
+    if (!uri) {
+      return '';
+    }
+    // picker 返回的 URI 中，中文文件名通常是百分号编码（%E4%B8%AD...），
+    // 直接截取末段会显示成乱码，这里先去掉 query/fragment 再解码。
+    let name: string = uri;
+    const queryAt = name.indexOf('?');
+    if (queryAt >= 0) {
+      name = name.substring(0, queryAt);
+    }
+    const fragmentAt = name.indexOf('#');
+    if (fragmentAt >= 0) {
+      name = name.substring(0, fragmentAt);
+    }
+    const parts = name.split('/');
+    name = parts.length > 0 ? parts[parts.length - 1] : name;
+    try {
+      name = decodeURIComponent(name);
+    } catch (e) {
+      // 非法百分号序列时保留原始字符串，避免标题整体为空
+    }
+    return name || uri;
   }
 
   build() {

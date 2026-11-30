@@ -37,7 +37,9 @@ endif()
 # 与 scripts/build-mupdf-ohos.sh 中已在本机验证通过的开关保持一致。
 # 注意 FZ_ENABLE_HTML/EPUB/MOBI/FB2/TXT/OFFICE/MD 必须全为 0，
 # 否则 config.h 会因 FZ_ENABLE_HTML_ENGINE=0 触发 #error。
-# 字体宏：保留 base14（urw），裁剪 SIL/NOTO/CJK，避免引用未生成的字体资源。
+# 字体宏：保留 base14（urw）+ CJK（DroidSansFallback），裁剪 SIL/NOTO。
+# 关键：定义 TOFU_CJK 会跳过全部 CJK 字体导致中文显示成豆腐块，切勿定义。
+# TOFU_CJK_EXT 表示使用 DroidSansFallback.ttf（已生成为 generated_fonts/DroidSansFallback.ttf.c）。
 # ----------------------------------------------------------------------------
 add_compile_definitions(
   FZ_ENABLE_JS=0
@@ -61,9 +63,7 @@ add_compile_definitions(
   FZ_ENABLE_JPX=0
   FZ_ENABLE_ICC=0
   TOFU
-  TOFU_CJK
   TOFU_CJK_EXT
-  TOFU_CJK_LANG
   TOFU_NOTO
   TOFU_SIL
   AA_BITS=8
@@ -146,9 +146,16 @@ file(GLOB MUPDF_CORE_SRC
   ${MUPDF_ROOT}/source/pdf/*.c)
 file(GLOB MUPDF_FONT_SRC
   ${MUPDF_ROOT}/generated/resources/fonts/urw/*.cff.c)
+# CJK 字体（简体/繁体中文、日文、韩文）：由 resources/fonts/droid/DroidSansFallback.ttf
+# 经 scripts/hexdump.sh 生成的 C 数组，随工程存放，避免依赖 submodule 的 generated 目录。
+set(MUPDF_CJK_FONT_SRC ${CMAKE_CURRENT_SOURCE_DIR}/generated_fonts/DroidSansFallback.ttf.c)
+if(NOT EXISTS "${MUPDF_CJK_FONT_SRC}")
+  message(FATAL_ERROR "找不到 CJK 字体资源：${MUPDF_CJK_FONT_SRC}，请运行 scripts/gen-cjk-font.sh 生成")
+endif()
+list(APPEND MUPDF_FONT_SRC ${MUPDF_CJK_FONT_SRC})
 
 if(NOT MUPDF_FONT_SRC)
-  message(FATAL_ERROR "找不到 base14 字体资源：${MUPDF_ROOT}/generated/resources/fonts/urw/*.cff.c")
+  message(FATAL_ERROR "找不到字体资源（base14 / CJK）")
 endif()
 
 add_library(mupdf STATIC ${MUPDF_CORE_SRC} ${MUPDF_FONT_SRC})

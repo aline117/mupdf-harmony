@@ -121,9 +121,9 @@ entry/build/default/outputs/default/entry-default-unsigned.hap   (15 MB)
 
 ## 五、注意事项与已知限制
 
-- **CPU 架构**：同时构建 `arm64-v8a`（真机）与 `x86_64`（模拟器），配置在 `entry/build-profile.json5` 的 `abiFilters`。CMake 会用 OHOS NDK toolchain 为每种架构分别编译全部 MuPDF 源码。两种 ABI 的 HAP 约 15MB。
+- **CPU 架构**：同时构建 `arm64-v8a`（真机）与 `x86_64`（模拟器），配置在 `entry/build-profile.json5` 的 `abiFilters`。CMake 会用 OHOS NDK toolchain 为每种架构分别编译全部 MuPDF 源码。两种 ABI 的 HAP 约 22MB（含 CJK 字体）。
 - **渲染线程**：第一版为同步渲染，大页面在低端机上可能有短暂卡顿；`MuPdfEngine` 已用 mutex 串行化，多线程安全。后续可改为 `napi_create_async_work` 异步渲染。
-- **字体**：CMake 启用了 `TOFU*` 系列宏，仅编译 base14（urw）内置字体，裁剪 SIL/NOTO/CJK，避免引用未生成的字体资源；PDF 自带字体子集的中文显示正常。
+- **字体（中文/日文/韩文）**：CMake 启用了 `TOFU` + `TOFU_CJK_EXT` + `TOFU_NOTO` + `TOFU_SIL` 宏——保留 base14（urw）+ **CJK 字体 DroidSansFallback**，裁剪 SIL/NOTO 以控制体积。CJK 字体由 `scripts/gen-cjk-font.sh` 从 submodule 的 `resources/fonts/droid/DroidSansFallback.ttf` 生成，产物 `entry/src/main/cpp/generated_fonts/DroidSansFallback.ttf.c`（约 15MB）随工程提交、CMake 直接编译进 so。这样 PDF 中**未嵌入字体的中文**（如使用 STSong-Light 等标准 CJK 字体名的文档）也能正常显示，不再是豆腐块。⚠️ 关键：切勿定义 `TOFU_CJK`，它会跳过全部 CJK 字体导致中文无法显示。中文文件名的标题栏已通过 `decodeURIComponent` 正确解码 picker 返回的百分号编码 URI。
 - **特性裁剪**：`CMakeLists.txt` 中关闭了 JS / HTML / XPS / SVG / CBZ / 条码 / JPX / ICC 等，只保留 PDF + 内置图片解码；第三方库仅编译 zlib / freetype / jbig2dec / libjpeg（源文件用官方 `Makelists` 的精确清单，避免 glob 引入工具程序）。
 - **权限**：通过 `DocumentViewPicker` 选择文件获得临时授权，无需申请存储静态权限。
 - **独立交叉编译脚本**：`scripts/build-mupdf-ohos.sh` 保留用于脱离 DevEco 单独产出 `.a`（备用）；HAP 构建不依赖它。它仍默认从 submodule 读取源码（可用 `MUPDF_SRC` 覆盖）。
