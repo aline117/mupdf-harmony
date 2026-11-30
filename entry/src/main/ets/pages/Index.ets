@@ -361,7 +361,109 @@ struct Index {
       .backgroundColor('#FFFFFF')
       .shadow({ radius: 4, color: '#1A000000', offsetY: 2 })
 
-      // 工具栏：页码 / 上一页 / 下一页 / 阅读模式 / 缩小 / 放大 / 更多
+      // 文档显示区
+      Stack() {
+        if (this.pageViews.length > 0) {
+          Scroll() {
+            Column() {
+              ForEach(this.readMode === ReadMode.Single ? this.pageViews.slice(0, 1) : this.pageViews,
+                (view: PageView) => {
+                  Image(view.pixelMap)
+                    .objectFit(ImageFit.Contain)
+                    .width('100%')
+                    .backgroundColor('#FFFFFF')
+                    .margin({
+                      bottom: this.readMode === ReadMode.Continuous ? 8 : 0
+                    })
+                },
+                (view: PageView) => String(view.index))
+            }
+            .width('100%')
+          }
+          .width('100%')
+          .height('100%')
+          .align(Alignment.Top)
+          .onReachEnd(() => {
+            if (this.readMode === ReadMode.Continuous) {
+              this.loadAdjacentPage(1);
+            }
+          })
+          .onScroll((_xOffset: number, yOffset: number) => {
+            if (this.readMode === ReadMode.Continuous && yOffset < 8) {
+              this.loadAdjacentPage(-1);
+            }
+          })
+        } else {
+          Column() {
+            Text(this.tipText)
+              .fontSize(15)
+              .fontColor('#888888')
+              .textAlign(TextAlign.Center)
+              .padding(24)
+            Button('打开 PDF')
+              .onClick(() => this.openPdf())
+              .margin({ top: 16 })
+          }
+          .width('100%')
+          .height('100%')
+          .justifyContent(FlexAlign.Center)
+        }
+
+        if (this.isLoading) {
+          Column() {
+            LoadingProgress()
+              .width(48)
+              .height(48)
+              .color('#0A59F7')
+          }
+          .width('100%')
+          .height('100%')
+          .justifyContent(FlexAlign.Center)
+          .backgroundColor('#66FFFFFF')
+        }
+      }
+      .layoutWeight(1)
+      .width('100%')
+      .backgroundColor('#FFFFFF')
+
+      // 查找栏（从「⋯」菜单打开，用于按页码快速跳转）
+      if (this.showFind) {
+        Row() {
+          Text('查找:')
+            .fontSize(14)
+            .fontColor('#333333')
+            .margin({ right: 8 })
+          TextInput({ text: this.findText, placeholder: '输入页码' })
+            .width(140)
+            .height(32)
+            .fontSize(14)
+            .backgroundColor('#F5F5F5')
+            .onChange((value: string) => {
+              this.findText = value;
+            })
+            .onSubmit(() => {
+              this.jumpFromFind();
+            })
+          Button('跳转')
+            .height(32)
+            .fontSize(14)
+            .margin({ left: 8 })
+            .onClick(() => this.jumpFromFind())
+          Button('关闭')
+            .height(32)
+            .fontSize(14)
+            .margin({ left: 8 })
+            .onClick(() => {
+              this.showFind = false;
+            })
+        }
+        .width('100%')
+        .height(48)
+        .padding({ left: 12, right: 12 })
+        .backgroundColor('#FAFAFA')
+      }
+
+      // 底部工具栏：页码 / 上一页 / 下一页 / 阅读模式 / 缩小 / 放大 / 更多
       Row() {
         TextInput({ text: this.pageInputText })
           .width(56)
@@ -454,109 +556,7 @@ struct Index {
       .height(52)
       .padding({ left: 8, right: 8 })
       .backgroundColor('#FFFFFF')
-      .border({ width: { bottom: 1 }, color: '#EEEEEE' })
-
-      // 查找栏（从「⋯」菜单打开，用于按页码快速跳转）
-      if (this.showFind) {
-        Row() {
-          Text('查找:')
-            .fontSize(14)
-            .fontColor('#333333')
-            .margin({ right: 8 })
-          TextInput({ text: this.findText, placeholder: '输入页码' })
-            .width(140)
-            .height(32)
-            .fontSize(14)
-            .backgroundColor('#F5F5F5')
-            .onChange((value: string) => {
-              this.findText = value;
-            })
-            .onSubmit(() => {
-              this.jumpFromFind();
-            })
-          Button('跳转')
-            .height(32)
-            .fontSize(14)
-            .margin({ left: 8 })
-            .onClick(() => this.jumpFromFind())
-          Button('关闭')
-            .height(32)
-            .fontSize(14)
-            .margin({ left: 8 })
-            .onClick(() => {
-              this.showFind = false;
-            })
-        }
-        .width('100%')
-        .height(48)
-        .padding({ left: 12, right: 12 })
-        .backgroundColor('#FAFAFA')
-      }
-
-      // 文档显示区
-      Stack() {
-        if (this.pageViews.length > 0) {
-          Scroll() {
-            Column() {
-              ForEach(this.readMode === ReadMode.Single ? this.pageViews.slice(0, 1) : this.pageViews,
-                (view: PageView) => {
-                  Image(view.pixelMap)
-                    .objectFit(ImageFit.Contain)
-                    .width('100%')
-                    .backgroundColor('#FFFFFF')
-                    .margin({
-                      bottom: this.readMode === ReadMode.Continuous ? 8 : 0
-                    })
-                },
-                (view: PageView) => String(view.index))
-            }
-            .width('100%')
-          }
-          .width('100%')
-          .height('100%')
-          .align(Alignment.Top)
-          .onReachEnd(() => {
-            if (this.readMode === ReadMode.Continuous) {
-              this.loadAdjacentPage(1);
-            }
-          })
-          .onScroll((_xOffset: number, yOffset: number) => {
-            if (this.readMode === ReadMode.Continuous && yOffset < 8) {
-              this.loadAdjacentPage(-1);
-            }
-          })
-        } else {
-          Column() {
-            Text(this.tipText)
-              .fontSize(15)
-              .fontColor('#888888')
-              .textAlign(TextAlign.Center)
-              .padding(24)
-            Button('打开 PDF')
-              .onClick(() => this.openPdf())
-              .margin({ top: 16 })
-          }
-          .width('100%')
-          .height('100%')
-          .justifyContent(FlexAlign.Center)
-        }
-
-        if (this.isLoading) {
-          Column() {
-            LoadingProgress()
-              .width(48)
-              .height(48)
-              .color('#0A59F7')
-          }
-          .width('100%')
-          .height('100%')
-          .justifyContent(FlexAlign.Center)
-          .backgroundColor('#66FFFFFF')
-        }
-      }
-      .layoutWeight(1)
-      .width('100%')
-      .backgroundColor('#FFFFFF')
+      .border({ width: { top: 1 }, color: '#EEEEEE' })
     }
     .width('100%')
     .height('100%')
