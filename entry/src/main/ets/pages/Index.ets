@@ -16,6 +16,8 @@ enum ReadMode {
 interface PageView {
   index: number;
   pixelMap: image.PixelMap;
+  width: number;
+  height: number;
 }
 
 @Entry
@@ -179,7 +181,13 @@ struct Index {
       const newViews: PageView[] = [];
       for (const idx of indices) {
         const pixelMap = await this.api.renderPage(idx, zoom);
-        newViews.push({ index: idx, pixelMap: pixelMap });
+        const info = pixelMap.getImageInfoSync();
+        newViews.push({
+          index: idx,
+          pixelMap: pixelMap,
+          width: info.size.width,
+          height: info.size.height
+        });
       }
       this.replaceViews(newViews);
       this.pageInputText = String(this.pageIndex + 1);
@@ -238,7 +246,13 @@ struct Index {
         }
       }
       const pixelMap = await this.api.renderPage(target, this.zoom);
-      const view: PageView = { index: target, pixelMap: pixelMap };
+      const info = pixelMap.getImageInfoSync();
+      const view: PageView = {
+        index: target,
+        pixelMap: pixelMap,
+        width: info.size.width,
+        height: info.size.height
+      };
       if (direction > 0) {
         current.push(view);
         this.continuousEnd = target;
@@ -411,9 +425,11 @@ struct Index {
                     Image(view.pixelMap)
                       .objectFit(ImageFit.Contain)
                       .width('100%')
+                      .height('100%')
                       .backgroundColor('#FFFFFF')
                   }
                   .width('100%')
+                  .aspectRatio(view.width / view.height)
                   .margin({
                     bottom: this.readMode === ReadMode.Continuous ? 8 : 0
                   })
