@@ -483,40 +483,50 @@ struct Index {
           .fontColor('#666666')
           .margin({ left: 4, right: 8 })
 
-        Button('←')
+        Button() {
+          Image($r('app.media.ic_prev'))
+            .width(20)
+            .height(20)
+        }
           .width(36)
           .height(36)
-          .fontSize(18)
           .backgroundColor('#FFFFFF')
-          .fontColor('#333333')
           .enabled(this.pageIndex > 0)
           .onClick(() => this.prevPage())
 
-        Button('→')
+        Button() {
+          Image($r('app.media.ic_next'))
+            .width(20)
+            .height(20)
+        }
           .width(36)
           .height(36)
-          .fontSize(18)
           .backgroundColor('#FFFFFF')
-          .fontColor('#333333')
           .margin({ left: 4 })
           .enabled(this.pageIndex < this.pageTotal - 1)
           .onClick(() => this.nextPage())
 
-        Button(this.readMode === ReadMode.Single ? '▢' : '▤')
+        Button() {
+          Image(this.readMode === ReadMode.Single
+            ? $r('app.media.ic_single')
+            : $r('app.media.ic_continuous'))
+            .width(20)
+            .height(20)
+        }
           .width(40)
           .height(36)
-          .fontSize(18)
           .backgroundColor(this.readMode === ReadMode.Continuous ? '#E3F0FF' : '#FFFFFF')
-          .fontColor('#333333')
           .margin({ left: 8 })
           .onClick(() => this.toggleReadMode())
 
-        Button('−')
+        Button() {
+          Image($r('app.media.ic_zoom_out'))
+            .width(20)
+            .height(20)
+        }
           .width(36)
           .height(36)
-          .fontSize(18)
           .backgroundColor('#FFFFFF')
-          .fontColor('#333333')
           .margin({ left: 8 })
           .onClick(() => this.zoomOut())
 
@@ -526,20 +536,24 @@ struct Index {
           .width(46)
           .textAlign(TextAlign.Center)
 
-        Button('＋')
+        Button() {
+          Image($r('app.media.ic_zoom_in'))
+            .width(20)
+            .height(20)
+        }
           .width(36)
           .height(36)
-          .fontSize(18)
           .backgroundColor('#FFFFFF')
-          .fontColor('#333333')
           .onClick(() => this.zoomIn())
 
-        Button('⋯')
+        Button() {
+          Image($r('app.media.ic_more'))
+            .width(20)
+            .height(20)
+        }
           .width(38)
           .height(36)
-          .fontSize(20)
           .backgroundColor('#FFFFFF')
-          .fontColor('#333333')
           .margin({ left: 8 })
           .bindMenu([
             { value: '打开 PDF', action: () => { this.openPdf(); } },
