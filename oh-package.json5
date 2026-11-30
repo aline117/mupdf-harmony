@@ -1,0 +1,14 @@
+{
+  modelVersion: '5.0.0',
+  name: 'mupdf-harmony',
+  version: '1.0.0',
+  description: 'MuPDF PDF reader for HarmonyOS 7 (API 26)',
+  main: '',
+  author: '',
+  license: 'AGPL-3.0',
+  dependencies: {},
+  devDependencies: {
+    '@ohos/hypium': '1.0.22',
+    '@ohos/hamock': '1.0.0'
+  }
+}

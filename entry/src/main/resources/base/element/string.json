@@ -1,0 +1,56 @@
+{
+  "string": [
+    {
+      "name": "module_desc",
+      "value": "MuPDF PDF 阅读模块"
+    },
+    {
+      "name": "ability_desc",
+      "value": "MuPDF PDF 阅读器"
+    },
+    {
+      "name": "ability_name",
+      "value": "MuPDF 阅读器"
+    },
+    {
+      "name": "open_file",
+      "value": "打开 PDF"
+    },
+    {
+      "name": "prev_page",
+      "value": "上一页"
+    },
+    {
+      "name": "next_page",
+      "value": "下一页"
+    },
+    {
+      "name": "zoom_out",
+      "value": "缩小"
+    },
+    {
+      "name": "zoom_in",
+      "value": "放大"
+    },
+    {
+      "name": "page_info",
+      "value": "第 %d / %d 页"
+    },
+    {
+      "name": "zoom_info",
+      "value": "%d%%"
+    },
+    {
+      "name": "empty_hint",
+      "value": "点击下方「打开 PDF」选择本地文件"
+    },
+    {
+      "name": "open_failed",
+      "value": "打开失败"
+    },
+    {
+      "name": "render_failed",
+      "value": "页面渲染失败"
+    }
+  ]
+}

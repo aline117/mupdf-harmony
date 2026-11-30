@@ -1,0 +1,12 @@
+{
+  modelVersion: '5.0.0',
+  name: 'entry',
+  version: '1.0.0',
+  description: 'MuPDF based PDF reader for HarmonyOS 7',
+  main: '',
+  author: '',
+  license: 'AGPL-3.0',
+  dependencies: {
+    'libmupdfnapi.so': 'file:./src/main/cpp/types/libmupdfnapi'
+  }
+}

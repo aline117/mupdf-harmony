@@ -1,0 +1,16 @@
+{
+  "string": [
+    {
+      "name": "module_desc",
+      "value": "MuPDF PDF 阅读模块"
+    },
+    {
+      "name": "ability_desc",
+      "value": "MuPDF PDF 阅读器"
+    },
+    {
+      "name": "ability_name",
+      "value": "MuPDF 阅读器"
+    }
+  ]
+}

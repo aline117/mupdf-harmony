@@ -1,0 +1,10 @@
+{
+  name: 'libmupdfnapi.so',
+  version: '1.0.0',
+  description: 'MuPDF NAPI bridge for HarmonyOS',
+  main: '',
+  types: 'index.d.ts',
+  author: '',
+  license: 'AGPL-3.0',
+  dependencies: {}
+}
