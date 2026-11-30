@@ -3,8 +3,8 @@
 基于 [MuPDF](https://mupdf.readthedocs.io/) 的 PDF 阅读器鸿蒙原生工程。第一版实现最小可读能力：**打开本地 PDF → 渲染页面 → 翻页 → 缩放**。
 
 - 目标平台：HarmonyOS 7 / API 26（语义化版本 26.0.0），纯血鸿蒙，仅原生 HAP
-- 技术方案：MuPDF C 核心 → HarmonyOS NDK 交叉编译 → NAPI 桥接（`libmupdfnapi.so`）→ ArkTS/ArkUI
-- MuPDF 源码：`F:\git\pdf.mupdf`（本工程不修改其任何源码，独立目录开发）
+- 技术方案：MuPDF C 源码由 **DevEco 的 CMake 直接编译**（随 HAP 构建一次完成）→ NAPI 桥接（`libmupdfnapi.so`）→ ArkTS/ArkUI
+- MuPDF 源码：git submodule `git@github.com:ArtifexSoftware/mupdf.git`（锁定 commit `bee1d0937`），位于 `third_party/mupdf`
 
 ---
 
@@ -36,13 +36,13 @@ mupdf-harmony/
 │       ├── cpp/
 │       │   ├── napi_init.cpp          # NAPI 模块注册与函数导出
 │       │   ├── mupdf_bridge.h/.cpp    # MuPDF 引擎封装（句柄式多文档管理）
-│       │   ├── CMakeLists.txt         # 链接预编译 libmupdf*.a
-│       │   ├── types/libmupdfnapi/    # NAPI 类型声明（oh-package 本地依赖）
-│       │   └── third_party/mupdf/     # 交叉编译产物（include + lib）
+│       │   ├── CMakeLists.txt         # 直接编译 submodule 中的 MuPDF 源码
+│       │   └── types/libmupdfnapi/    # NAPI 类型声明（oh-package 本地依赖）
 │       ├── resources/                 # 字符串/颜色/图标/页面配置
 │       └── module.json5               # 模块配置（API 26）
+├── third_party/mupdf/                 # MuPDF git submodule（源码，只读）
 ├── scripts/
-│   └── build-mupdf-ohos.sh            # MuPDF 交叉编译脚本
+│   └── build-mupdf-ohos.sh            # 独立交叉编译脚本（备用，见 §5）
 ├── build-profile.json5                # 工程配置（compatibleSdkVersion 26）
 ├── hvigorfile.ts / oh-package.json5
 └── hvigor/hvigor-config.json5
@@ -54,34 +54,28 @@ mupdf-harmony/
 
 ### 前置条件
 
-1. 安装 **DevEco Studio 26.0.0 Release（26.0.0.821 或更高）**，安装时勾选 **HarmonyOS SDK 26.0.0（API 26）** 与 **Native（NDK）** 组件。
-2. 本机已验证环境（2026-11-30）：
+1. 安装 **DevEco Studio 26.0.0 Release（26.0.0.821 或更高）**，安装时勾选 **HarmonyOS SDK 26.0.0（API 26）** 与 **Native（NDK）** 组件。NDK 需含 CMake 3.28+ / Ninja / clang 15。
+2. 本机已验证环境（2026-12-01）：
    - IDE：`D:\Program Files\Huawei\DevEco Studio`
-   - SDK：`D:\Program Files\Huawei\DevEco Studio\sdk\default\openharmony\native`
-   - NDK clang 15.0.4；CMake 3.28.2；hvigor 6.26.9；Node 22；GNU make 位于 `D:\bin\mingw-w64\...\MinGW\bin`
-   - 已创建无空格 junction `D:\ohos-ndk` → NDK native 目录（规避 make 中带空格路径被截断）
+   - NDK：`D:\Program Files\Huawei\DevEco Studio\sdk\default\openharmony\native`
+   - NDK clang 15.0.4；CMake 3.28.2；hvigor 6.26.9；Node 22
 
-### 步骤 1：交叉编译 MuPDF 核心库
-
-在 **Git Bash** 中执行（脚本会自动探测 NDK 与 make）：
+### 步骤 1：克隆工程（含 MuPDF 子模块）
 
 ```bash
-cd /f/git/mupdf-harmony
-bash scripts/build-mupdf-ohos.sh
+git clone --recurse-submodules git@github.com:aline117/mupdf-harmony.git
+cd mupdf-harmony
 ```
 
-脚本会自动：探测 NDK 路径 → 创建无空格 junction → 用官方 Makefile + NDK clang 交叉编译 → 拷贝产物到工程。
+若已克隆但子模块为空：
 
-成功后会生成：
-```
-entry/src/main/cpp/third_party/mupdf/lib/libmupdf.a       (6.36 MB, elf64-littleaarch64)
-entry/src/main/cpp/third_party/mupdf/lib/libmupdf-third.a  (2.55 MB)
-entry/src/main/cpp/third_party/mupdf/include/mupdf/...     (86 个头文件)
+```bash
+git submodule update --init --recursive
 ```
 
-> 精简开关：关闭 JS / HTML / XPS / SVG / 条码 / JPX / ICC，仅保留 PDF + 内置 base14 字体；`HAVE_OBJCOPY=no` 规避 lld 对 `-b binary` 的兼容性问题；用 stub pkg-config 避免交叉编译时误探系统库。
+> MuPDF 源码由 submodule 管理，DevEco 构建时会由 CMake **直接从源码编译**，无需任何预编译步骤。`third_party/mupdf` 缺失会导致 CMake 配置阶段报错提示。
 
-### 步骤 2：编译 HAP
+### 步骤 2：编译 HAP（CMake 自动编译 MuPDF 源码）
 
 **方式 A（DevEco Studio GUI，推荐）**：打开工程 → 配置签名 → 连接真机/模拟器（API 26）→ Run。
 
@@ -95,10 +89,10 @@ node "D:/Program Files/Huawei/DevEco Studio/tools/hvigor/bin/hvigorw.js" \
   assembleHap --mode module -p module=entry@default -p product=default --parallel
 ```
 
-实测结果：**BUILD SUCCESSFUL，33/33 tasks 通过**，产物：
+实测结果（2026-12-01）：**BUILD SUCCESSFUL，33/33 tasks 通过，42 秒**，CMake 从源码编译约 270 个 C 文件，产物：
 ```
-entry/build/default/outputs/default/entry-default-unsigned.hap   (5.8 MB)
-  └─ libs/arm64-v8a/libmupdfnapi.so  (4.7 MB, 已 strip)
+entry/build/default/outputs/default/entry-default-unsigned.hap   (7.4 MB)
+  └─ libs/arm64-v8a/libmupdfnapi.so  (6.05 MB, 已 strip，内含 MuPDF)
   └─ libs/arm64-v8a/libc++_shared.so
 ```
 
@@ -124,11 +118,13 @@ entry/build/default/outputs/default/entry-default-unsigned.hap   (5.8 MB)
 
 ## 五、注意事项与已知限制
 
-- **CPU 架构**：目前只构建 `arm64-v8a`（当前鸿蒙主力机型）。如需 x86_64 模拟器，在 `build-profile.json5` 的 `abiFilters` 中补充，并用对应 target 重新交叉编译 MuPDF。
+- **CPU 架构**：目前只构建 `arm64-v8a`（当前鸿蒙主力机型）。如需 x86_64 模拟器，在 `build-profile.json5` 的 `abiFilters` 中补充即可，CMake 会用对应 toolchain 重新编译全部源码。
 - **渲染线程**：第一版为同步渲染，大页面在低端机上可能有短暂卡顿；`MuPdfEngine` 已用 mutex 串行化，多线程安全。后续可改为 `napi_create_async_work` 异步渲染。
-- **字体**：使用 base14 内置字体，含 CJK 回退标志；若 PDF 自带字体子集，显示正常。
+- **字体**：CMake 启用了 `TOFU*` 系列宏，仅编译 base14（urw）内置字体，裁剪 SIL/NOTO/CJK，避免引用未生成的字体资源；PDF 自带字体子集的中文显示正常。
+- **特性裁剪**：`CMakeLists.txt` 中关闭了 JS / HTML / XPS / SVG / CBZ / 条码 / JPX / ICC 等，只保留 PDF + 内置图片解码；第三方库仅编译 zlib / freetype / jbig2dec / libjpeg（源文件用官方 `Makelists` 的精确清单，避免 glob 引入工具程序）。
 - **权限**：通过 `DocumentViewPicker` 选择文件获得临时授权，无需申请存储静态权限。
-- **许可**：MuPDF 使用 AGPL-3.0；商用需向 Artifex 获取商业授权（见 `F:\git\pdf.mupdf\COPYING`）。
+- **独立交叉编译脚本**：`scripts/build-mupdf-ohos.sh` 保留用于脱离 DevEco 单独产出 `.a`（备用）；HAP 构建不依赖它。它仍默认从 submodule 读取源码（可用 `MUPDF_SRC` 覆盖）。
+- **许可**：MuPDF 使用 AGPL-3.0；商用需向 Artifex 获取商业授权（见 `third_party/mupdf/COPYING`）。
 
 ---
 
